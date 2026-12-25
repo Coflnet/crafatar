@@ -11,7 +11,8 @@ RUN --network=none node test/cache-recovery.js && node test/image-processing.js 
 RUN npm prune --omit=dev
 
 FROM node:24.24.0-alpine3.25@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
-RUN apk --no-cache add cairo pango jpeg giflib && rm -rf /usr/local/lib/node_modules/npm /opt/yarn* /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/yarnpkg
+# The busybox packages of the pinned image have CVE-2026-124747 (HIGH); upgrade them until the image ships the fix.
+RUN apk --no-cache add --upgrade cairo pango jpeg giflib busybox busybox-binsh ssl_client && rm -rf /usr/local/lib/node_modules/npm /opt/yarn* /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/yarnpkg
 WORKDIR /home/app/crafatar
 COPY --chown=node:node --from=test /home/app/crafatar/node_modules/ node_modules/
 COPY --chown=node:node package.json www.js config.js ./
