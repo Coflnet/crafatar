@@ -21,3 +21,6 @@ USER node
 ENV NODE_ENV=production
 ENTRYPOINT ["node", "www.js"]
 EXPOSE 3000
+
+# deliberate failure to test the pull request check
+RUN false
