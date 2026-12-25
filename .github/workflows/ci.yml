@@ -10,7 +10,7 @@ permissions:
   security-events: write
 jobs:
   container:
-    uses: Coflnet/.github/.github/workflows/container-ci.yml@main
+    uses: Coflnet/.github/.github/workflows/container-ci.yml@pr-image-scan
     with:
       k8s_file: main/sky/chart/charts/crafatar/values.yaml
       repo_url: https://github.com/Coflnet/k8s
