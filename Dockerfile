@@ -1,4 +1,4 @@
-FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS builder
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS builder
 RUN apk --no-cache add python3 build-base pkgconf cairo-dev pango-dev jpeg-dev giflib-dev
 WORKDIR /home/app/crafatar
 COPY package.json package-lock.json ./
@@ -10,7 +10,7 @@ RUN apk --no-cache add redis
 RUN --network=none node test/cache-recovery.js && node test/image-processing.js && node test/http-cache-recovery.js
 RUN npm prune --omit=dev
 
-FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
 RUN apk --no-cache upgrade && apk --no-cache add cairo pango jpeg giflib && rm -rf /usr/local/lib/node_modules/npm /opt/yarn* /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/yarnpkg
 WORKDIR /home/app/crafatar
 COPY --chown=node:node --from=test /home/app/crafatar/node_modules/ node_modules/
