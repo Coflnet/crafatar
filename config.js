@@ -33,6 +33,12 @@ var config = {
     local: parseInt(process.env.CACHE_LOCAL) || 1200,
     // seconds until browser will request image again
     browser: parseInt(process.env.CACHE_BROWSER) || 3600,
+    // seconds until a failed image is requested again
+    failed: parseInt(process.env.CACHE_FAILED) || 7200,
+    // seconds Cloudflare may show an outdated image while it fetches a new one or while we fail
+    stale: parseInt(process.env.CACHE_STALE) || 2592000,
+    // seconds until redis forgets a user who isn't requested any more
+    forget: parseInt(process.env.CACHE_FORGET) || 604800,
     // Retained for compatibility; missing local files are recovered from texture hashes.
     // Redis metadata is never flushed on startup.
     ephemeral: process.env.EPHEMERAL_STORAGE === "true",
