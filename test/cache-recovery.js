@@ -4,7 +4,7 @@ var fs = require("fs");
 var path = require("path");
 var vm = require("vm");
 var config = {
-  caching: {local: 1200, ephemeral: true},
+  caching: {local: 1200, browser: 86000, failed: 7200, stale: 2592000, forget: 604800, ephemeral: true},
   server: {http_timeout: 2000},
   directories: {faces: "faces", helms: "helms", skins: "skins", capes: "capes"}
 };
@@ -67,6 +67,31 @@ function getAvatar(env, overlay) {
       if (err) reject(err); else resolve({status: status, img: img, hash: returnedHash});
     });
   });
+}
+// minimal redis client; hands every hmset to +onWrite+ and every expire to +onExpire+
+function fakeRedis(onWrite, onExpire) {
+  var transaction = {
+    hmset: function(id, fields) {onWrite(id, fields); return transaction;},
+    expire: function(id, seconds) {if (onExpire) onExpire(id, seconds); return transaction;},
+    exec: function(cb) {cb(null);}
+  };
+  return {
+    on: function(event, cb) {if (event === "ready") cb();},
+    flushall: function() {assert.fail("must not flush shared Redis");},
+    multi: function() {return transaction;}
+  };
+}
+// returns the status code and headers that lib/response.js sends for +result+
+function respond(result, etag) {
+  var sent = {};
+  var response = {
+    on: function() {},
+    writeHead: function(code, headers) {sent.code = code; sent.headers = headers;},
+    end: function() {}
+  };
+  var request = {id: "test", start: Date.now(), headers: etag ? {"if-none-match": etag} : {}};
+  load("lib/response.js", {})(request, response, result);
+  return sent;
 }
 async function main() {
   var count = 0;
@@ -207,15 +232,67 @@ async function main() {
     }
   });
   await test("ephemeral startup never flushes Redis and temporary timestamps expire after 60 seconds", async function() {
-    var written, redis = {
-      on: function(event, cb) {if (event === "ready") cb();},
-      flushall: function() {assert.fail("must not flush shared Redis");},
-      hmset: function(id, key, value, cb) {written = value; cb(null);}
-    };
+    var written, redis = fakeRedis(function(id, fields) {written = fields[1];});
     var cache = load("lib/cache.js", {redis: {createClient: function(){return redis;}}});
     var now = Date.now();
     cache.update_timestamp("test", uuid, true, function(err){assert.ifError(err);});
     assert(Math.abs(written + config.caching.local * 1000 - now - 60000) < 100);
+  });
+  await test("every write lets redis forget the user a week later", async function() {
+    var expiries = [];
+    var redis = fakeRedis(function() {}, function(id, seconds) {expiries.push([id, seconds]);});
+    var cache = load("lib/cache.js", {redis: {createClient: function(){return redis;}}});
+    var id = uuid.toUpperCase();
+    cache.save_hash("test", id, hash, undefined, true, assert.ifError);
+    cache.update_timestamp("test", id, false, assert.ifError);
+    cache.set_slim("test", id, true, assert.ifError);
+    assert.deepStrictEqual(expiries, [[uuid, 604800], [uuid, 604800], [uuid, 604800]]);
+  });
+  await test("good images stay a day and Cloudflare may bridge refreshes and failures", async function() {
+    for (var goodHash of [hash, "mhf_steve"]) {
+      var sent = respond({status: 3, body: avatar, type: "image/png", hash: goodHash});
+      assert.strictEqual(sent.code, 200);
+      assert.strictEqual(sent.headers["Cache-Control"], "max-age=86000");
+      assert.strictEqual(sent.headers["Cloudflare-CDN-Cache-Control"],
+        "max-age=86000, stale-while-revalidate=2592000, stale-if-error=2592000");
+    }
+  });
+  await test("the last known image after a failure is kept for two hours", async function() {
+    var result = {status: 4, body: avatar, type: "image/png", hash: hash, err: new Error("failed")};
+    var sent = respond(result);
+    assert.strictEqual(sent.code, 200);
+    assert.strictEqual(sent.headers["Cache-Control"], "max-age=7200");
+    assert(sent.headers["Cloudflare-CDN-Cache-Control"].startsWith("max-age=7200, "));
+  });
+  await test("a failure doesn't confirm the client's image for a whole day", async function() {
+    var result = {status: 4, body: avatar, type: "image/png", hash: "mhf_steve", err: new Error("failed")};
+    var sent = respond(result, "\"1\"");
+    assert.strictEqual(sent.code, 304);
+    assert.strictEqual(sent.headers["Cache-Control"], "max-age=7200");
+    assert(sent.headers["Cloudflare-CDN-Cache-Control"].startsWith("max-age=7200, "));
+  });
+  await test("a replacement image is an error that Cloudflare doesn't store", async function() {
+    var result = {status: -1, body: avatar, type: "image/png", hash: "mhf_steve", err: new Error("failed")};
+    var sent = respond(result);
+    assert.strictEqual(sent.code, 500);
+    assert.strictEqual(sent.headers["Cache-Control"], "max-age=7200");
+    assert.strictEqual(sent.headers["Cloudflare-CDN-Cache-Control"], "max-age=0");
+  });
+  await test("errors without an image are not cached, invalid requests are", async function() {
+    var busy = respond({status: -1, body: "Server is over capacity :/", err: "Too busy", code: 503});
+    assert.strictEqual(busy.code, 503);
+    assert.strictEqual(busy.headers["Cache-Control"], "no-cache, max-age=0");
+    var failed = {status: -1, hash: "mhf_steve", type: "image/png", err: new Error("resize failed")};
+    var redirected = {status: 4, hash: hash, redirect: "https://example.com/a.png", err: new Error("failed")};
+    for (var result of [failed, redirected]) {
+      var sent = respond(result);
+      assert.strictEqual(sent.headers["Cache-Control"], "no-cache, max-age=0");
+      assert.strictEqual(sent.headers["Cloudflare-CDN-Cache-Control"], undefined);
+    }
+    var invalid = respond({status: -2, body: "Invalid UUID"});
+    assert.strictEqual(invalid.code, 422);
+    assert.strictEqual(invalid.headers["Cache-Control"], "max-age=86000");
+    assert.strictEqual(invalid.headers["Cloudflare-CDN-Cache-Control"], undefined);
   });
   console.log(count + " cache regression tests passed");
 }

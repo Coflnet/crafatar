@@ -15,7 +15,7 @@ function request(url) {
       const chunks = [];
       res.on('data', chunk => chunks.push(chunk));
       res.on('error', reject);
-      res.on('end', () => resolve({ status: res.statusCode, type: res.headers['content-type'], body: Buffer.concat(chunks) }));
+      res.on('end', () => resolve({ status: res.statusCode, type: res.headers['content-type'], headers: res.headers, body: Buffer.concat(chunks) }));
     });
     req.on('error', reject);
     req.setTimeout(5000, () => req.destroy(new Error('HTTP timeout')));
@@ -92,6 +92,13 @@ function request(url) {
     assert.equal(await get('unrelated:sentinel'), 'preserved');
     assert.equal(await hget(uuid, 's'), hash);
     assert.equal(await hget(uuid, 'a'), '1');
+    const ttl = promisify(client.ttl).bind(client);
+    const unknown = '1'.repeat(32);
+    const failed = await request('/avatars/' + unknown + '?size=32');
+    assert.equal(failed.status, 500); assert.equal(failed.type, 'image/png');
+    assert.equal(failed.headers['cache-control'], 'max-age=7200');
+    assert.equal(failed.headers['cloudflare-cdn-cache-control'], 'max-age=0');
+    assert((await ttl(unknown)) > 604000, 'New entries must expire');
     console.log('Whole-app HTTP checks passed: 32 concurrent accurate avatars, slim render, Redis metadata and sentinel preserved');
   } catch (err) {
     console.error(logs);
