@@ -269,6 +269,7 @@ async function main() {
     var sent = respond(result, "\"1\"");
     assert.strictEqual(sent.code, 304);
     assert.strictEqual(sent.headers["Cache-Control"], "max-age=7200");
+    assert(sent.headers["Cloudflare-CDN-Cache-Control"].startsWith("max-age=7200, "));
   });
   await test("a replacement image is an error that Cloudflare doesn't store", async function() {
     var result = {status: -1, body: avatar, type: "image/png", hash: "mhf_steve", err: new Error("failed")};
@@ -281,6 +282,13 @@ async function main() {
     var busy = respond({status: -1, body: "Server is over capacity :/", err: "Too busy", code: 503});
     assert.strictEqual(busy.code, 503);
     assert.strictEqual(busy.headers["Cache-Control"], "no-cache, max-age=0");
+    var failed = {status: -1, hash: "mhf_steve", type: "image/png", err: new Error("resize failed")};
+    var redirected = {status: 4, hash: hash, redirect: "https://example.com/a.png", err: new Error("failed")};
+    for (var result of [failed, redirected]) {
+      var sent = respond(result);
+      assert.strictEqual(sent.headers["Cache-Control"], "no-cache, max-age=0");
+      assert.strictEqual(sent.headers["Cloudflare-CDN-Cache-Control"], undefined);
+    }
     var invalid = respond({status: -2, body: "Invalid UUID"});
     assert.strictEqual(invalid.code, 422);
     assert.strictEqual(invalid.headers["Cache-Control"], "max-age=86000");
